@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>25/5 Pomodoro Timer</title>
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --accent:#38bdf8; --muted:#9aa4b2;
+      color-scheme: dark;
+      font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#071225 0%, #0f1724 100%);color:#e6eef6}
+    .card{width:min(720px,94vw);background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:14px;padding:28px;box-shadow:0 8px 30px rgba(2,6,23,0.6);}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    h1{font-size:20px;margin:0}
+    p.lead{margin:0;color:var(--muted);font-size:13px}
+    .layout{display:grid;grid-template-columns:1fr 300px;gap:18px}
+    @media (max-width:860px){.layout{grid-template-columns:1fr;}}
+    .timer-wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px}
+
+    .time{font-size:84px;font-weight:600;letter-spacing:3px;margin:6px 0}
+    .sub{color:var(--muted);font-size:13px;margin-bottom:12px}
+
+    .controls{display:flex;gap:10px}
+    button{background:transparent;border:1px solid rgba(255,255,255,0.06);color:inherit;padding:10px 12px;border-radius:10px;font-weight:600;cursor:pointer}
+    button.primary{background:linear-gradient(90deg,var(--accent),#7c3aed);border:none;color:#041025}
+    button.ghost{background:transparent}
+
+    .settings{background:rgba(255,255,255,0.02);padding:14px;border-radius:10px}
+    label{display:block;font-size:13px;margin-bottom:8px}
+    input[type=number], input[type=text], select{width:100%;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+    .row{display:flex;gap:10px}
+    .row > *{flex:1}
+    .cycles{margin-top:12px;color:var(--muted);font-size:13px}
+    footer{margin-top:12px;color:var(--muted);font-size:13px;text-align:center}
+
+    .small{font-size:12px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="card" role="application">
+    <header>
+      <div>
+        <h1>Pomodoro — 25 / 5 Timer</h1>
+        <p class="lead">Study for 25 minutes, take a 5 minute break. Works offline in the browser.</p>
+      </div>
+      <div class="small">No install • Works on laptop</div>
+    </header>
+
+    <div class="layout">
+      <main class="timer-wrap">
+        <div class="time" id="time">25:00</div>
+        <div class="sub" id="phase">Ready • Study</div>
+
+        <div class="controls" role="group" aria-label="timer controls">
+          <button id="startBtn" class="primary">Start</button>
+          <button id="pauseBtn">Pause</button>
+          <button id="resetBtn" class="ghost">Reset</button>
+        </div>
+
+        <div style="margin-top:14px" class="small">Auto-switch between study & break. Desktop notification + alarm sound when phase ends.</div>
+      </main>
+
+      <aside class="settings">
+        <label>Study length (minutes)
+          <input id="studyMinutes" type="number" min="1" max="180" value="25" />
+        </label>
+
+        <label>Break length (minutes)
+          <input id="breakMinutes" type="number" min="1" max="60" value="5" />
+        </label>
+
+        <div class="row" style="margin-top:10px">
+          <label>Auto-start next?
+            <select id="autoStart"><option value="true" selected>Yes</option><option value="false">No</option></select>
+          </label>
+          <label>Cycles (0 = infinite)
+            <input id="cycles" type="number" min="0" value="0" />
+          </label>
+        </div>
+
+        <div style="margin-top:10px">
+          <label><input type="checkbox" id="notifyToggle" checked /> Allow desktop notifications</label>
+          <label><input type="checkbox" id="soundToggle" checked /> Play alarm sound</label>
+        </div>
+
+        <div class="cycles" id="cyclesInfo">Cycles completed: 0</div>
+
+        <div style="margin-top:12px;display:flex;gap:8px">
+          <button id="applySettings">Apply</button>
+          <button id="testAlarm">Test Alarm</button>
+        </div>
+
+        <footer>Tip: Keep this tab open. Power-saver modes may pause timers in some laptops.</footer>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    // Simple Pomodoro timer
+    const timeEl = document.getElementById('time');
+    const phaseEl = document.getElementById('phase');
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const studyInput = document.getElementById('studyMinutes');
+    const breakInput = document.getElementById('breakMinutes');
+    const autoStartSel = document.getElementById('autoStart');
+    const cyclesInput = document.getElementById('cycles');
+    const cyclesInfo = document.getElementById('cyclesInfo');
+    const notifyToggle = document.getElementById('notifyToggle');
+    const soundToggle = document.getElementById('soundToggle');
+    const applySettings = document.getElementById('applySettings');
+    const testAlarm = document.getElementById('testAlarm');
+
+    let studySeconds = Number(studyInput.value) * 60;
+    let breakSeconds = Number(breakInput.value) * 60;
+    let autoStart = autoStartSel.value === 'true';
+    let cyclesLimit = Number(cyclesInput.value); // 0 = infinite
+
+    let phase = 'study'; // or 'break'
+    let remaining = studySeconds;
+    let timer = null;
+    let running = false;
+    let completedCycles = 0;
+
+    function formatTime(s){
+      const m = Math.floor(s/60).toString().padStart(2,'0');
+      const sec = (s%60).toString().padStart(2,'0');
+      return `${m}:${sec}`;
+    }
+
+    function updateDisplay(){
+      timeEl.textContent = formatTime(remaining);
+      phaseEl.textContent = (phase === 'study' ? 'Study • Focus' : 'Break • Relax');
+      cyclesInfo.textContent = `Cycles completed: ${completedCycles}`;
+    }
+
+    function requestNotificationPermission(){
+      if (!('Notification' in window)) return;
+      if (Notification.permission === 'default') Notification.requestPermission();
+    }
+
+    function playAlarm(){
+      if (!soundToggle.checked) return;
+      // WebAudio short tone pattern
+      try{
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
+        gain.connect(ctx.destination);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.2, now + 0.02);
+
+        function beep(freq, dur, when){
+          const o = ctx.createOscillator();
+          o.type = 'sine';
+          o.frequency.setValueAtTime(freq, when);
+          o.connect(gain);
+          o.start(when);
+          o.stop(when + dur);
+        }
+
+        beep(880, 0.25, now);
+        beep(660, 0.25, now + 0.3);
+        beep(988, 0.22, now + 0.6);
+        // fade out
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+      }catch(e){
+        // fallback: simple alert
+        console.warn('Audio failed',e);
+        alert('Alarm');
+      }
+    }
+
+    function notify(title, body){
+      if (!notifyToggle.checked) return;
+      if (!('Notification' in window)) return;
+      if (Notification.permission === 'granted'){
+        const n = new Notification(title, {body, silent: true});
+      }
+    }
+
+    function switchPhase(){
+      if (phase === 'study'){
+        phase = 'break';
+        remaining = breakSeconds;
+        // completed a study -> half-cycle done
+      }else{
+        phase = 'study';
+        remaining = studySeconds;
+        completedCycles += 1;
+      }
+      updateDisplay();
+    }
+
+    function checkEnd(){
+      if (remaining <= 0){
+        // end of phase
+        playAlarm();
+        notify(phase === 'study' ? 'Study time finished' : 'Break finished', phase === 'study' ? 'Time for a break!' : 'Back to study!');
+
+        // If cycles limit set and completed reached, stop
+        if (cyclesLimit > 0 && completedCycles >= cyclesLimit){
+          stopTimer();
+          phaseEl.textContent = 'All cycles completed';
+          return;
+        }
+
+        if (autoStart){
+          switchPhase();
+          // keep running
+        }else{
+          // pause and switch phase but not auto-start
+          switchPhase();
+          stopTimer();
+        }
+      }
+    }
+
+    function tick(){
+      remaining -= 1;
+      updateDisplay();
+      if (remaining <= 0) checkEnd();
+    }
+
+    function startTimer(){
+      if (running) return;
+      running = true;
+      // if user's browser throttles setInterval in background tabs, we still rely on timestamps
+      let last = performance.now();
+      timer = function loop(){
+        if (!running) return;
+        const now = performance.now();
+        const elapsed = Math.floor((now - last) / 1000);
+        if (elapsed >= 1){
+          remaining = Math.max(0, remaining - elapsed);
+          last = now;
+          updateDisplay();
+          if (remaining <= 0) checkEnd();
+        }
+        requestAnimationFrame(loop);
+      };
+      requestAnimationFrame(timer);
+    }
+
+    function stopTimer(){
+      running = false;
+      timer = null;
+    }
+
+    function resetTimer(){
+      stopTimer();
+      phase = 'study';
+      remaining = studySeconds;
+      updateDisplay();
+    }
+
+    // events
+    startBtn.addEventListener('click',()=>{
+      requestNotificationPermission();
+      startTimer();
+    });
+
+    pauseBtn.addEventListener('click',()=>{
+      stopTimer();
+    });
+
+    resetBtn.addEventListener('click',()=>{
+      resetTimer();
+    });
+
+    applySettings.addEventListener('click',()=>{
+      studySeconds = Math.max(1, Number(studyInput.value)) * 60;
+      breakSeconds = Math.max(1, Number(breakInput.value)) * 60;
+      autoStart = autoStartSel.value === 'true';
+      cyclesLimit = Math.max(0, Number(cyclesInput.value));
+      resetTimer();
+      alert('Settings applied');
+    });
+
+    testAlarm.addEventListener('click',()=>{ playAlarm(); requestNotificationPermission(); notify('Test alarm','This is a test.'); });
+
+    // initialize
+    updateDisplay();
+    // ensure notifications permission prompt doesn't fire without user interaction
+  </script>
+</body>
+</html>
