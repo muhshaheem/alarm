@@ -125,6 +125,7 @@
     let timer = null;
     let running = false;
     let completedCycles = 0;
+    let targetEndTime = null; // wall-clock target time for current phase
 
     function formatTime(s){
       const m = Math.floor(s/60).toString().padStart(2,'0');
@@ -145,14 +146,13 @@
 
     function playAlarm(){
       if (!soundToggle.checked) return;
-      // WebAudio short tone pattern
       try{
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const now = ctx.currentTime;
         const gain = ctx.createGain();
         gain.connect(ctx.destination);
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.2, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.25, now + 0.05);
 
         function beep(freq, dur, when){
           const o = ctx.createOscillator();
@@ -163,14 +163,13 @@
           o.stop(when + dur);
         }
 
-        beep(880, 0.25, now);
-        beep(660, 0.25, now + 0.3);
-        beep(988, 0.22, now + 0.6);
-        // fade out
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+        // longer ~3-second alarm pattern
+        beep(880, 0.6, now);
+        beep(660, 0.6, now + 0.7);
+        beep(988, 0.6, now + 1.4);
+
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 3.2);
       }catch(e){
-        // fallback: simple alert
-        console.warn('Audio failed',e);
         alert('Alarm');
       }
     }
@@ -210,8 +209,9 @@
         }
 
         if (autoStart){
+          // switch to next phase and immediately schedule new wall-clock end time
           switchPhase();
-          // keep running
+          targetEndTime = Date.now() + remaining * 1000;
         }else{
           // pause and switch phase but not auto-start
           switchPhase();
@@ -229,26 +229,30 @@
     function startTimer(){
       if (running) return;
       running = true;
-      // if user's browser throttles setInterval in background tabs, we still rely on timestamps
-      let last = performance.now();
-      timer = function loop(){
-        if (!running) return;
-        const now = performance.now();
-        const elapsed = Math.floor((now - last) / 1000);
-        if (elapsed >= 1){
-          remaining = Math.max(0, remaining - elapsed);
-          last = now;
-          updateDisplay();
-          if (remaining <= 0) checkEnd();
+      // set target wall-clock end time based on current remaining seconds
+      targetEndTime = Date.now() + remaining * 1000;
+      timer = setInterval(() => {
+        if (!targetEndTime){
+          return;
         }
-        requestAnimationFrame(loop);
-      };
-      requestAnimationFrame(timer);
+        const diffMs = targetEndTime - Date.now();
+        // convert to seconds, clamp at 0
+        remaining = Math.max(0, Math.round(diffMs / 1000));
+        updateDisplay();
+        if (remaining <= 0){
+          checkEnd();
+        }
+      }, 500); // update twice a second for smoother display while still robust to throttling
     }
 
     function stopTimer(){
       running = false;
-      timer = null;
+      if (timer !== null){
+        clearInterval(timer);
+        timer = null;
+      }
+      // keep remaining as-is so resume works, but clear targetEndTime
+      targetEndTime = null;
     }
 
     function resetTimer(){
